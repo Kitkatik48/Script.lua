@@ -6,6 +6,7 @@ local UserInputService = game:GetService("UserInputService")
 local HttpService = game:GetService("HttpService")
 local CollectionService = game:GetService("CollectionService")
 local Lighting = game:GetService("Lighting")
+local RunService = game:GetService("RunService")
 
 local CONFIG_FILE = "evade_hub_config.json"
 local config = {}
@@ -23,8 +24,11 @@ local exceptionsEnabled = false
 local skyboxEnabled = false
 local fovEnabled = false
 local mouseUnlocked = false
+local fpsEnabled = false
 local fovValue = 70
 local excludedPlayers = {}
+local fovConnection = nil
+local fpsConnection = nil
 
 local TEXTURE_IDS = {
     Bk = "rbxassetid://339404245",
@@ -125,6 +129,19 @@ Title.TextXAlignment = Enum.TextXAlignment.Left
 Title.Active = true
 Title.Parent = MainFrame
 
+local FpsDisplay = Instance.new("TextLabel")
+FpsDisplay.Name = "FpsDisplay"
+FpsDisplay.Size = UDim2.new(0, 80, 0, 20)
+FpsDisplay.Position = UDim2.new(1, -155, 0, 10)
+FpsDisplay.BackgroundTransparency = 1
+FpsDisplay.Text = ""
+FpsDisplay.TextColor3 = Color3.fromRGB(255, 255, 255)
+FpsDisplay.TextSize = 14
+FpsDisplay.Font = Enum.Font.SourceSansBold
+FpsDisplay.TextXAlignment = Enum.TextXAlignment.Right
+FpsDisplay.Visible = false
+FpsDisplay.Parent = MainFrame
+
 local SidebarFrame = Instance.new("Frame")
 SidebarFrame.Name = "SidebarFrame"
 SidebarFrame.Size = UDim2.new(0, 120, 1, -40)
@@ -220,12 +237,22 @@ local PagePlayersPadding = Instance.new("UIPadding")
 PagePlayersPadding.PaddingLeft, PagePlayersPadding.PaddingRight, PagePlayersPadding.PaddingTop = UDim.new(0, 5), UDim.new(0, 18), UDim.new(0, 8)
 PagePlayersPadding.Parent = PagePlayers
 
+local PageVisualContainer = Instance.new("ScrollingFrame")
+PageVisualContainer.Name = "PageVisualContainer"
+PageVisualContainer.Size = UDim2.new(1, 0, 1, 0)
+PageVisualContainer.BackgroundTransparency = 1
+PageVisualContainer.BorderSizePixel = 0
+PageVisualContainer.ScrollBarThickness = 4
+PageVisualContainer.ScrollBarImageColor3 = Color3.fromRGB(255, 255, 255)
+PageVisualContainer.CanvasSize = UDim2.new(0, 0, 0, 180)
+PageVisualContainer.Visible = false
+PageVisualContainer.Parent = ContentFrame
+
 local PageVisual = Instance.new("Frame")
 PageVisual.Name = "PageVisual"
 PageVisual.Size = UDim2.new(1, 0, 1, 0)
 PageVisual.BackgroundTransparency = 1
-PageVisual.Visible = false
-PageVisual.Parent = ContentFrame
+PageVisual.Parent = PageVisualContainer
 
 local PageVisualList = Instance.new("UIListLayout")
 PageVisualList.SortOrder = Enum.SortOrder.LayoutOrder
@@ -252,7 +279,7 @@ PageBindsPadding.PaddingLeft, PageBindsPadding.PaddingRight, PageBindsPadding.Pa
 PageBindsPadding.Parent = PageBinds
 
 pagesList["Tab1"] = PagePlayers
-pagesList["Tab2"] = PageVisual
+pagesList["Tab2"] = PageVisualContainer
 pagesList["Tab3"] = PageBinds
 
 local function createToggle(parent, text, layoutOrder)
@@ -323,7 +350,7 @@ SliderFrame.BackgroundTransparency = 1
 SliderFrame.Parent = FovContainer
 
 local SliderLabel = Instance.new("TextLabel")
-SliderLabel.Size = UDim2.new(0, 60, 1, 0)
+SliderLabel.Size = UDim2.new(0, 65, 1, 0)
 SliderLabel.BackgroundTransparency = 1
 SliderLabel.Text = "Значение"
 SliderLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -333,8 +360,8 @@ SliderLabel.TextXAlignment = Enum.TextXAlignment.Left
 SliderLabel.Parent = SliderFrame
 
 local SliderBG = Instance.new("TextButton")
-SliderBG.Size = UDim2.new(1, -115, 0, 6)
-SliderBG.Position = UDim2.new(0, 60, 0.5, -3)
+SliderBG.Size = UDim2.new(1, -125, 0, 6)
+SliderBG.Position = UDim2.new(0, 75, 0.5, -3)
 SliderBG.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
 SliderBG.Text = ""
 SliderBG.Parent = SliderFrame
@@ -376,6 +403,11 @@ local function updateSliderValue(inputPos)
     ValueLabel.Text = tostring(fovValue)
     Fill.Size = UDim2.new(relativeX, 0, 1, 0)
     snapBtn.Position = UDim2.new(relativeX, 0, 0.5, 0)
+    
+    local Camera = workspace.CurrentCamera
+    if fovEnabled and Camera then
+        Camera.FieldOfView = fovValue
+    end
 end
 
 SliderBG.InputBegan:Connect(function(input)
@@ -396,6 +428,8 @@ UserInputService.InputEnded:Connect(function(input)
         isSliding = false
     end
 end)
+
+local ToggleFpsBtn, setFpsStatus = createToggle(PageVisual, "Счетчик FPS", 3)
 
 local DropdownFrame = Instance.new("Frame")
 DropdownFrame.Name = "DropdownFrame"
@@ -509,6 +543,37 @@ ToggleFovBtn.MouseButton1Click:Connect(function()
     setFovStatus(fovEnabled)
     local targetHeight = fovEnabled and 68 or 34
     TweenService:Create(FovContainer, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Size = UDim2.new(1, 0, 0, targetHeight)}):Play()
+    
+    local Camera = workspace.CurrentCamera
+    if not fovEnabled then
+        if fovConnection then fovConnection:Disconnect() fovConnection = nil end
+        if Camera then Camera.FieldOfView = 70 end
+    else
+        if Camera then
+            Camera.FieldOfView = fovValue
+            if fovConnection then fovConnection:Disconnect() end
+            fovConnection = Camera:GetPropertyChangedSignal("FieldOfView"):Connect(function()
+                if fovEnabled and Camera and Camera.FieldOfView ~= fovValue then 
+                    Camera.FieldOfView = fovValue 
+                end
+            end)
+        end
+    end
+end)
+
+ToggleFpsBtn.MouseButton1Click:Connect(function()
+    fpsEnabled = not fpsEnabled
+    setFpsStatus(fpsEnabled)
+    FpsDisplay.Visible = fpsEnabled
+    
+    if not fpsEnabled then
+        if fpsConnection then fpsConnection:Disconnect() fpsConnection = nil end
+    else
+        if fpsConnection then fpsConnection:Disconnect() end
+        fpsConnection = RunService.RenderStepped:Connect(function(deltaTime)
+            FpsDisplay.Text = "FPS: " .. math.floor(1 / deltaTime)
+        end)
+    end
 end)
 
 Lighting.ChildAdded:Connect(function(child)
@@ -569,7 +634,7 @@ UserInputService.InputChanged:Connect(function(input)
     end
 end)
 
-ToggleMenuBtn.MouseButton1Click:Connect(function()
+local_ToggleMenuBtn_Click = ToggleMenuBtn.MouseButton1Click:Connect(function()
     menuCollapsed = not menuCollapsed
     local currentTarget = exceptionsEnabled and PagePlayers.Visible and 300 or 180
     local targetHeight = menuCollapsed and 40 or currentTarget
@@ -585,6 +650,12 @@ end)
 CloseMenuBtn.MouseButton1Click:Connect(function()
     playersHidden = false
     skyboxEnabled = false
+    fovEnabled = false
+    fpsEnabled = false
+    if fovConnection then fovConnection:Disconnect() fovConnection = nil end
+    if fpsConnection then fpsConnection:Disconnect() fpsConnection = nil end
+    local Camera = workspace.CurrentCamera
+    if Camera then Camera.FieldOfView = 70 end
     updateVisibility()
     ContentFrame.Visible = false
     SidebarFrame.Visible = false
