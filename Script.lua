@@ -5,6 +5,7 @@ local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local HttpService = game:GetService("HttpService")
 local CollectionService = game:GetService("CollectionService")
+local Lighting = game:GetService("Lighting")
 
 local CONFIG_FILE = "evade_hub_config.json"
 local config = {}
@@ -19,9 +20,20 @@ end
 local menuCollapsed = false
 local playersHidden = false
 local exceptionsEnabled = false
-local botsEspEnabled = false
+local skyboxEnabled = false
+local fovEnabled = false
+local mouseUnlocked = false
+local fovValue = 70
 local excludedPlayers = {}
-local activeBotHighlights = {}
+
+local TEXTURE_IDS = {
+    Bk = "rbxassetid://339404245",
+    Dn = "rbxassetid://339404111",
+    Ft = "rbxassetid://339404021",
+    Lf = "rbxassetid://339403889",
+    Rt = "rbxassetid://339403759",
+    Up = "rbxassetid://339403565"
+}
 
 local function hideCharacter(character)
     if character and character:IsDescendantOf(workspace) then
@@ -53,6 +65,24 @@ local function updateVisibility()
         end
     end
 end
+
+local function hijackSky(sky)
+    if not sky or not sky:IsA("Sky") then return end
+    sky.SkyboxBk = TEXTURE_IDS.Bk
+    sky.SkyboxDn = TEXTURE_IDS.Dn
+    sky.SkyboxFt = TEXTURE_IDS.Ft
+    sky.SkyboxLf = TEXTURE_IDS.Lf
+    sky.SkyboxRt = TEXTURE_IDS.Rt
+    sky.SkyboxUp = TEXTURE_IDS.Up
+end
+
+local function updateSkyboxState()
+    if skyboxEnabled then
+        for _, child in ipairs(Lighting:GetChildren()) do
+            hijackSky(child)
+        end
+    end
+end
 if PlayerGui:FindFirstChild("EvadeHubGui") then
     PlayerGui.EvadeHubGui:Destroy()
 end
@@ -61,7 +91,6 @@ local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "EvadeHubGui"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.Parent = PlayerGui
-
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
 MainFrame.Size = UDim2.new(0, 420, 0, 180) 
@@ -139,7 +168,6 @@ local function createTabButton(name, layoutOrder)
     Label.Parent = TabBtn
 
     table.insert(tabsList, TabBtn)
-
     return TabBtn
 end
 
@@ -168,6 +196,7 @@ CloseMenuBtn.Font = Enum.Font.SourceSansBold
 CloseMenuBtn.ZIndex = 100
 CloseMenuBtn.Active = true
 CloseMenuBtn.Parent = MainFrame
+
 local ContentFrame = Instance.new("Frame")
 ContentFrame.Name = "ContentFrame"
 ContentFrame.Size = UDim2.new(1, -130, 1, -40)
@@ -191,97 +220,40 @@ local PagePlayersPadding = Instance.new("UIPadding")
 PagePlayersPadding.PaddingLeft, PagePlayersPadding.PaddingRight, PagePlayersPadding.PaddingTop = UDim.new(0, 5), UDim.new(0, 18), UDim.new(0, 8)
 PagePlayersPadding.Parent = PagePlayers
 
-local PageGuiTab = Instance.new("Frame")
-PageGuiTab.Name = "PageGuiTab"
-PageGuiTab.Size = UDim2.new(1, 0, 1, 0)
-PageGuiTab.BackgroundTransparency = 1
-PageGuiTab.Visible = false
-PageGuiTab.Parent = ContentFrame
+local PageVisual = Instance.new("Frame")
+PageVisual.Name = "PageVisual"
+PageVisual.Size = UDim2.new(1, 0, 1, 0)
+PageVisual.BackgroundTransparency = 1
+PageVisual.Visible = false
+PageVisual.Parent = ContentFrame
 
-local PageGuiTabList = Instance.new("UIListLayout")
-PageGuiTabList.SortOrder = Enum.SortOrder.LayoutOrder
-PageGuiTabList.Padding = UDim.new(0, 12)
-PageGuiTabList.Parent = PageGuiTab
+local PageVisualList = Instance.new("UIListLayout")
+PageVisualList.SortOrder = Enum.SortOrder.LayoutOrder
+PageVisualList.Padding = UDim.new(0, 12)
+PageVisualList.Parent = PageVisual
 
-local PageGuiTabPadding = Instance.new("UIPadding")
-PageGuiTabPadding.PaddingLeft, PageGuiTabPadding.PaddingRight, PageGuiTabPadding.PaddingTop = UDim.new(0, 5), UDim.new(0, 18), UDim.new(0, 8)
-PageGuiTabPadding.Parent = PageGuiTab
+local PageVisualPadding = Instance.new("UIPadding")
+PageVisualPadding.PaddingLeft, PageVisualPadding.PaddingRight, PageVisualPadding.PaddingTop = UDim.new(0, 5), UDim.new(0, 18), UDim.new(0, 8)
+PageVisualPadding.Parent = PageVisual
+local PageBinds = Instance.new("Frame")
+PageBinds.Name = "PageBinds"
+PageBinds.Size = UDim2.new(1, 0, 1, 0)
+PageBinds.BackgroundTransparency = 1
+PageBinds.Visible = false
+PageBinds.Parent = ContentFrame
 
-local PageColorSettings = Instance.new("Frame")
-PageColorSettings.Name = "PageColorSettings"
-PageColorSettings.Size = UDim2.new(1, 0, 1, 0)
-PageColorSettings.BackgroundTransparency = 1
-PageColorSettings.Visible = false
-PageColorSettings.Parent = ContentFrame
+local PageBindsList = Instance.new("UIListLayout")
+PageBindsList.SortOrder = Enum.SortOrder.LayoutOrder
+PageBindsList.Padding = UDim.new(0, 12)
+PageBindsList.Parent = PageBinds
 
-local ColorWheelBtn = Instance.new("ImageButton")
-ColorWheelBtn.Name = "ColorWheel"
-ColorWheelBtn.Size = UDim2.new(0, 110, 0, 110)
-ColorWheelBtn.Position = UDim2.new(0, 10, 0, 12)
-ColorWheelBtn.BackgroundTransparency = 1
-ColorWheelBtn.Image = "rbxassetid://6980520070"
-ColorWheelBtn.Parent = PageColorSettings
-
-local WheelCorner = Instance.new("UICorner")
-WheelCorner.CornerRadius = UDim.new(1, 0)
-WheelCorner.Parent = ColorWheelBtn
-
-local isPickingColor = false
-local function updateColorFromWheel(inputPosition)
-    local wheelCenter = ColorWheelBtn.AbsolutePosition + (ColorWheelBtn.AbsoluteSize / 2)
-    local delta = inputPosition - wheelCenter
-    local radius = ColorWheelBtn.AbsoluteSize.X / 2
-    local distance = delta.Magnitude
-
-    if distance <= radius or isPickingColor then
-        local angle = math.atan2(delta.Y, delta.X)
-        local hue = (angle + math.pi) / (math.pi * 2)
-        local saturation = math.clamp(distance / radius, 0, 1)
-        local selectedColor = Color3.fromHSV(hue, saturation, 1)
-        
-        MainStroke.Color = selectedColor
-        MainFrame.BackgroundColor3 = selectedColor
-    end
-end
-
-ColorWheelBtn.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        isPickingColor = true
-        updateColorFromWheel(Vector2.new(input.Position.X, input.Position.Y))
-    end
-end)
-
-UserInputService.InputChanged:Connect(function(input)
-    if isPickingColor and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-        updateColorFromWheel(Vector2.new(input.Position.X, input.Position.Y))
-    end
-end)
-
-UserInputService.InputEnded:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        isPickingColor = false
-    end
-end)
-
-local PageBots = Instance.new("Frame")
-PageBots.Name = "PageBots"
-PageBots.Size = UDim2.new(1, 0, 1, 0)
-PageBots.BackgroundTransparency = 1
-PageBots.Visible = false
-PageBots.Parent = ContentFrame
-
-local PageBotsList = Instance.new("UIListLayout")
-PageBotsList.SortOrder = Enum.SortOrder.LayoutOrder
-PageBotsList.Padding = UDim.new(0, 12)
-PageBotsList.Parent = PageBots
-
-local PageBotsPadding = Instance.new("UIPadding")
-PageBotsPadding.PaddingLeft, PageBotsPadding.PaddingRight, PageBotsPadding.PaddingTop = UDim.new(0, 5), UDim.new(0, 18), UDim.new(0, 8)
-PageBotsPadding.Parent = PageBots
+local PageBindsPadding = Instance.new("UIPadding")
+PageBindsPadding.PaddingLeft, PageBindsPadding.PaddingRight, PageBindsPadding.PaddingTop = UDim.new(0, 5), UDim.new(0, 18), UDim.new(0, 8)
+PageBindsPadding.Parent = PageBinds
 
 pagesList["Tab1"] = PagePlayers
-pagesList["Tab2"] = PageGuiTab
-pagesList["Tab3"] = PageBots
+pagesList["Tab2"] = PageVisual
+pagesList["Tab3"] = PageBinds
 
 local function createToggle(parent, text, layoutOrder)
     local Frame = Instance.new("Frame")
@@ -327,13 +299,103 @@ local function createToggle(parent, text, layoutOrder)
         TweenService:Create(SwitchBG, TweenInfo.new(0.2), {BackgroundColor3 = targetColor, BackgroundTransparency = targetTransparency}):Play()
     end
 
-    return SwitchBG, setStatus
+    return SwitchBG, setStatus, Frame
 end
-
 local ToggleHideBtn, setHideStatus = createToggle(PagePlayers, "Скрыть игроков", 1)
 local ToggleExceptBtn, setExceptStatus = createToggle(PagePlayers, "Исключения", 2)
-local ToggleTimerBtn, setTimerStatus = createToggle(PageGuiTab, "Таймер раунда", 1)
-local ToggleBotsEspBtn, setBotsEspStatus = createToggle(PageBots, "ESP на Ботов", 1)
+local ToggleSkyboxBtn, setSkyboxStatus = createToggle(PageVisual, "Сменить Скайбокс", 1)
+
+local FovContainer = Instance.new("Frame")
+FovContainer.Name = "FovContainer"
+FovContainer.Size = UDim2.new(1, 0, 0, 34)
+FovContainer.BackgroundTransparency = 1
+FovContainer.ClipsDescendants = true
+FovContainer.LayoutOrder = 2
+FovContainer.Parent = PageVisual
+
+local ToggleFovBtn, setFovStatus, FovToggleFrame = createToggle(FovContainer, "FOV кастомный", 1)
+FovToggleFrame.Position = UDim2.new(0, 0, 0, 0)
+
+local SliderFrame = Instance.new("Frame")
+SliderFrame.Size = UDim2.new(1, 0, 0, 34)
+SliderFrame.Position = UDim2.new(0, 0, 0, 34)
+SliderFrame.BackgroundTransparency = 1
+SliderFrame.Parent = FovContainer
+
+local SliderLabel = Instance.new("TextLabel")
+SliderLabel.Size = UDim2.new(0, 60, 1, 0)
+SliderLabel.BackgroundTransparency = 1
+SliderLabel.Text = "Значение"
+SliderLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+SliderLabel.TextSize = 14
+SliderLabel.Font = Enum.Font.SourceSansBold
+SliderLabel.TextXAlignment = Enum.TextXAlignment.Left
+SliderLabel.Parent = SliderFrame
+
+local SliderBG = Instance.new("TextButton")
+SliderBG.Size = UDim2.new(1, -115, 0, 6)
+SliderBG.Position = UDim2.new(0, 60, 0.5, -3)
+SliderBG.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+SliderBG.Text = ""
+SliderBG.Parent = SliderFrame
+
+Instance.new("UICorner", SliderBG).CornerRadius = UDim.new(1, 0)
+
+local Fill = Instance.new("Frame")
+Fill.Size = UDim2.new((fovValue - 30) / (120 - 30), 0, 1, 0)
+Fill.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+Fill.BorderSizePixel = 0
+Fill.Parent = SliderBG
+
+Instance.new("UICorner", Fill).CornerRadius = UDim.new(1, 0)
+
+local ValueLabel = Instance.new("TextLabel")
+ValueLabel.Size = UDim2.new(0, 45, 1, 0)
+ValueLabel.Position = UDim2.new(1, -45, 0, 0)
+ValueLabel.BackgroundTransparency = 1
+ValueLabel.Text = tostring(fovValue)
+ValueLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+ValueLabel.TextSize = 14
+ValueLabel.Font = Enum.Font.SourceSansBold
+ValueLabel.TextXAlignment = Enum.TextXAlignment.Right
+ValueLabel.Parent = SliderFrame
+
+local snapBtn = Instance.new("Frame")
+snapBtn.Size = UDim2.new(0, 14, 0, 14)
+snapBtn.AnchorPoint = Vector2.new(0.5, 0.5)
+snapBtn.Position = UDim2.new((fovValue - 30) / (120 - 30), 0, 0.5, 0)
+snapBtn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+snapBtn.Parent = SliderBG
+
+Instance.new("UICorner", snapBtn).CornerRadius = UDim.new(1, 0)
+
+local isSliding = false
+local function updateSliderValue(inputPos)
+    local relativeX = math.clamp((inputPos.X - SliderBG.AbsolutePosition.X) / SliderBG.AbsoluteSize.X, 0, 1)
+    fovValue = math.floor(30 + (relativeX * (120 - 30)))
+    ValueLabel.Text = tostring(fovValue)
+    Fill.Size = UDim2.new(relativeX, 0, 1, 0)
+    snapBtn.Position = UDim2.new(relativeX, 0, 0.5, 0)
+end
+
+SliderBG.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        isSliding = true
+        updateSliderValue(input.Position)
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if isSliding and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        updateSliderValue(input.Position)
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        isSliding = false
+    end
+end)
 
 local DropdownFrame = Instance.new("Frame")
 DropdownFrame.Name = "DropdownFrame"
@@ -357,67 +419,6 @@ Instance.new("UICorner", DropdownBG).CornerRadius = UDim.new(0, 6)
 local DropdownList = Instance.new("UIListLayout")
 DropdownList.SortOrder = Enum.SortOrder.Name
 DropdownList.Parent = DropdownBG
-local function clearBotHighlights()
-    for model, hl in pairs(activeBotHighlights) do
-        if hl then hl:Destroy() end
-    end
-    table.clear(activeBotHighlights)
-end
-
-local function applyHighlightToBot(bot)
-    if not activeBotHighlights[bot] then
-        local hl = Instance.new("Highlight")
-        hl.Name = "BotMenuESP"
-        hl.FillColor = Color3.fromRGB(100, 100, 100)
-        hl.FillTransparency = 0.6
-        hl.OutlineColor = Color3.fromRGB(255, 255, 255)
-        hl.OutlineTransparency = 0
-        hl.Adornee = bot
-        hl.Parent = ScreenGui
-        activeBotHighlights[bot] = hl
-    end
-end
-
-local function scanBotsFast()
-    if not botsEspEnabled then 
-        clearBotHighlights()
-        return 
-    end
-
-    local gameFolder = workspace:FindFirstChild("Game")
-    local foldersToSearch = {}
-    
-    if gameFolder then
-        local b1 = gameFolder:FindFirstChild("Bots")
-        if b1 then table.insert(foldersToSearch, b1) end
-    end
-    local b2 = workspace:FindFirstChild("Bots")
-    if b2 then table.insert(foldersToSearch, b2) end
-    
-    for _, folder in ipairs(foldersToSearch) do
-        for _, bot in ipairs(folder:GetChildren()) do
-            if bot:IsA("Model") then
-                applyHighlightToBot(bot)
-            end
-        end
-    end
-
-    for _, obj in ipairs(workspace:GetChildren()) do
-        if obj:IsA("Model") and not Players:GetPlayerFromCharacter(obj) then
-            if string.find(obj.Name, "Bot") or obj.Name == "Mimic" or obj.Name == "Trash Man" or obj:FindFirstChild("Mimic") then
-                applyHighlightToBot(obj)
-            end
-        end
-    end
-
-    for bot, hl in pairs(activeBotHighlights) do
-        if not bot or not bot.Parent or not bot:IsDescendantOf(workspace) then
-            if hl then hl:Destroy() end
-            activeBotHighlights[bot] = nil
-        end
-    end
-end
-
 local function refreshPlayerList()
     for _, child in ipairs(DropdownBG:GetChildren()) do
         if child:IsA("TextButton") then child:Destroy() end
@@ -483,11 +484,10 @@ local function selectTab(activeBtn, pageKey)
 end
 
 local Tab1 = createTabButton("Игроки", 1)
-local Tab2 = createTabButton("Gui", 2)
-local Tab3 = createTabButton("Боты", 3)
+local Tab2 = createTabButton("Визуал", 2)
+local Tab3 = createTabButton("Бинды", 3)
 
 selectTab(Tab1, "Tab1")
-
 Tab1.MouseButton1Click:Connect(function() selectTab(Tab1, "Tab1") end)
 Tab2.MouseButton1Click:Connect(function() selectTab(Tab2, "Tab2") end)
 Tab3.MouseButton1Click:Connect(function() selectTab(Tab3, "Tab3") end)
@@ -498,25 +498,25 @@ ToggleHideBtn.MouseButton1Click:Connect(function()
     updateVisibility()
 end)
 
-ToggleTimerBtn.MouseButton1Click:Connect(function()
-    timerEnabled = not timerEnabled
-    setTimerStatus(timerEnabled)
+ToggleSkyboxBtn.MouseButton1Click:Connect(function()
+    skyboxEnabled = not skyboxEnabled
+    setSkyboxStatus(skyboxEnabled)
+    updateSkyboxState()
 end)
 
-ToggleBotsEspBtn.MouseButton1Click:Connect(function()
-    botsEspEnabled = not botsEspEnabled
-    setBotsEspStatus(botsEspEnabled)
-    scanBotsFast()
+ToggleFovBtn.MouseButton1Click:Connect(function()
+    fovEnabled = not fovEnabled
+    setFovStatus(fovEnabled)
+    local targetHeight = fovEnabled and 68 or 34
+    TweenService:Create(FovContainer, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Size = UDim2.new(1, 0, 0, targetHeight)}):Play()
 end)
 
-local npcTags = {"Bot", "NPC", "Nextbot", "Enemy"}
-for _, tag in ipairs(npcTags) do
-    CollectionService:GetInstanceAddedSignal(tag):Connect(function(obj)
-        if botsEspEnabled and obj:IsA("Model") then
-            applyHighlightToBot(obj)
-        end
-    end)
-end
+Lighting.ChildAdded:Connect(function(child)
+    if skyboxEnabled and child:IsA("Sky") then
+        task.wait(0.2)
+        hijackSky(child)
+    end
+end)
 
 task.spawn(function()
     while true do
@@ -524,8 +524,8 @@ task.spawn(function()
         if playersHidden then
             updateVisibility()
         end
-        if botsEspEnabled then
-            scanBotsFast()
+        if skyboxEnabled then
+            updateSkyboxState()
         end
     end
 end)
@@ -537,35 +537,15 @@ ToggleExceptBtn.MouseButton1Click:Connect(function()
     updateVisibility()
 end)
 
-ToggleMenuBtn.MouseButton1Click:Connect(function()
-    menuCollapsed = not menuCollapsed
-    local currentTarget = exceptionsEnabled and PagePlayers.Visible and 300 or 180
-    local targetHeight = menuCollapsed and 40 or currentTarget
-    ToggleMenuBtn.Text = menuCollapsed and "+" or "-"
-    TweenService:Create(MainFrame, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Size = UDim2.new(0, 420, 0, targetHeight)}):Play()
-    ContentFrame.Visible = not menuCollapsed
-    SidebarFrame.Visible = not menuCollapsed
-    if DropdownFrame then 
-        DropdownFrame.Visible = not menuCollapsed and exceptionsEnabled and PagePlayers.Visible 
-    end
-end)
-
-CloseMenuBtn.MouseButton1Click:Connect(function()
-    playersHidden = false
-    timerEnabled = false
-    botsEspEnabled = false
-    updateVisibility()
-    clearBotHighlights()
-    ContentFrame.Visible = false
-    SidebarFrame.Visible = false
-    local closeTween = TweenService:Create(MainFrame, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {Size = UDim2.new(0, 420, 0, 0)})
-    closeTween:Play()
-    closeTween.Completed:Connect(function()
-        if HiddenStorage then
-            HiddenStorage:Destroy()
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if input.KeyCode == Enum.KeyCode.RightAlt then
+        mouseUnlocked = not mouseUnlocked
+        if mouseUnlocked then
+            UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+        else
+            UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
         end
-        ScreenGui:Destroy()
-    end)
+    end
 end)
 
 local dragging, dragInput, dragStart, startPos
@@ -587,4 +567,33 @@ UserInputService.InputChanged:Connect(function(input)
         local delta = input.Position - dragStart
         MainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
     end
+end)
+
+ToggleMenuBtn.MouseButton1Click:Connect(function()
+    menuCollapsed = not menuCollapsed
+    local currentTarget = exceptionsEnabled and PagePlayers.Visible and 300 or 180
+    local targetHeight = menuCollapsed and 40 or currentTarget
+    ToggleMenuBtn.Text = menuCollapsed and "+" or "-"
+    TweenService:Create(MainFrame, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Size = UDim2.new(0, 420, 0, targetHeight)}):Play()
+    ContentFrame.Visible = not menuCollapsed
+    SidebarFrame.Visible = not menuCollapsed
+    if DropdownFrame then 
+        DropdownFrame.Visible = not menuCollapsed and exceptionsEnabled and PagePlayers.Visible 
+    end
+end)
+
+CloseMenuBtn.MouseButton1Click:Connect(function()
+    playersHidden = false
+    skyboxEnabled = false
+    updateVisibility()
+    ContentFrame.Visible = false
+    SidebarFrame.Visible = false
+    local closeTween = TweenService:Create(MainFrame, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {Size = UDim2.new(0, 420, 0, 0)})
+    closeTween:Play()
+    closeTween.Completed:Connect(function()
+        if HiddenStorage then
+            HiddenStorage:Destroy()
+        end
+        ScreenGui:Destroy()
+    end)
 end)
