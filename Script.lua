@@ -21,7 +21,8 @@ end
 local menuCollapsed = false
 local playersHidden = false
 local exceptionsEnabled = false
-local skyboxEnabled = false
+local stretchEnabled = false
+local stretchValue = 1.0
 local fovEnabled = false
 local mouseUnlocked = false
 local fpsEnabled = false
@@ -30,14 +31,14 @@ local excludedPlayers = {}
 local fovConnection = nil
 local fpsConnection = nil
 
-local TEXTURE_IDS = {
-    Bk = "rbxassetid://339404245",
-    Dn = "rbxassetid://339404111",
-    Ft = "rbxassetid://339404021",
-    Lf = "rbxassetid://339403889",
-    Rt = "rbxassetid://339403759",
-    Up = "rbxassetid://339403565"
-}
+-- Переменные для Auto Bhop
+local bhopEnabled = false
+local bhopKey = Enum.KeyCode.Space
+local isBindingBhop = false
+local bhopMode = "Hold" -- "Hold" (Зажатие) или "Toggle" (Переключение)
+local bhopToggleActive = false
+local bhopHolding = false
+local bhopConnection = nil
 
 local function hideCharacter(character)
     if character and character:IsDescendantOf(workspace) then
@@ -70,23 +71,6 @@ local function updateVisibility()
     end
 end
 
-local function hijackSky(sky)
-    if not sky or not sky:IsA("Sky") then return end
-    sky.SkyboxBk = TEXTURE_IDS.Bk
-    sky.SkyboxDn = TEXTURE_IDS.Dn
-    sky.SkyboxFt = TEXTURE_IDS.Ft
-    sky.SkyboxLf = TEXTURE_IDS.Lf
-    sky.SkyboxRt = TEXTURE_IDS.Rt
-    sky.SkyboxUp = TEXTURE_IDS.Up
-end
-
-local function updateSkyboxState()
-    if skyboxEnabled then
-        for _, child in ipairs(Lighting:GetChildren()) do
-            hijackSky(child)
-        end
-    end
-end
 if PlayerGui:FindFirstChild("EvadeHubGui") then
     PlayerGui.EvadeHubGui:Destroy()
 end
@@ -95,6 +79,7 @@ local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "EvadeHubGui"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.Parent = PlayerGui
+
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
 MainFrame.Size = UDim2.new(0, 420, 0, 180) 
@@ -244,7 +229,7 @@ PageVisualContainer.BackgroundTransparency = 1
 PageVisualContainer.BorderSizePixel = 0
 PageVisualContainer.ScrollBarThickness = 4
 PageVisualContainer.ScrollBarImageColor3 = Color3.fromRGB(255, 255, 255)
-PageVisualContainer.CanvasSize = UDim2.new(0, 0, 0, 180)
+PageVisualContainer.CanvasSize = UDim2.new(0, 0, 0, 215)
 PageVisualContainer.Visible = false
 PageVisualContainer.Parent = ContentFrame
 
@@ -262,6 +247,7 @@ PageVisualList.Parent = PageVisual
 local PageVisualPadding = Instance.new("UIPadding")
 PageVisualPadding.PaddingLeft, PageVisualPadding.PaddingRight, PageVisualPadding.PaddingTop = UDim.new(0, 5), UDim.new(0, 18), UDim.new(0, 8)
 PageVisualPadding.Parent = PageVisual
+
 local PageBinds = Instance.new("Frame")
 PageBinds.Name = "PageBinds"
 PageBinds.Size = UDim2.new(1, 0, 1, 0)
@@ -326,12 +312,103 @@ local function createToggle(parent, text, layoutOrder)
         TweenService:Create(SwitchBG, TweenInfo.new(0.2), {BackgroundColor3 = targetColor, BackgroundTransparency = targetTransparency}):Play()
     end
 
-    return SwitchBG, setStatus, Frame
+    return SwitchBG, setStatus, Frame, Label
 end
+
 local ToggleHideBtn, setHideStatus = createToggle(PagePlayers, "Скрыть игроков", 1)
 local ToggleExceptBtn, setExceptStatus = createToggle(PagePlayers, "Исключения", 2)
-local ToggleSkyboxBtn, setSkyboxStatus = createToggle(PageVisual, "Сменить Скайбокс", 1)
 
+-- Вспомогательная функция для обновления высоты скролла в Визуале
+local function updateVisualCanvas()
+    local totalHeight = 20
+    totalHeight = totalHeight + (stretchEnabled and 68 or 34) + 12
+    totalHeight = totalHeight + (fovEnabled and 68 or 34) + 12
+    totalHeight = totalHeight + 34
+    PageVisualContainer.CanvasSize = UDim2.new(0, 0, 0, totalHeight)
+end
+
+-- === ВКЛАДКА ВИЗУАЛ: РАСТЯГ (ИНТЕРФЕЙС КАК У FOV, БЕЗ МЕХАНИКИ) ===
+local StretchContainer = Instance.new("Frame")
+StretchContainer.Name = "StretchContainer"
+StretchContainer.Size = UDim2.new(1, 0, 0, 34)
+StretchContainer.BackgroundTransparency = 1
+StretchContainer.ClipsDescendants = true
+StretchContainer.LayoutOrder = 1
+StretchContainer.Parent = PageVisual
+
+local ToggleStretchBtn, setStretchStatus, StretchToggleFrame = createToggle(StretchContainer, "Растяг экрана", 1)
+StretchToggleFrame.Position = UDim2.new(0, 0, 0, 0)
+
+local StretchSliderFrame = Instance.new("Frame")
+StretchSliderFrame.Size = UDim2.new(1, 0, 0, 34)
+StretchSliderFrame.Position = UDim2.new(0, 0, 0, 34)
+StretchSliderFrame.BackgroundTransparency = 1
+StretchSliderFrame.Parent = StretchContainer
+
+local StretchSliderLabel = Instance.new("TextLabel")
+StretchSliderLabel.Size = UDim2.new(0, 65, 1, 0)
+StretchSliderLabel.BackgroundTransparency = 1
+StretchSliderLabel.Text = "Значение"
+StretchSliderLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+StretchSliderLabel.TextSize = 14
+StretchSliderLabel.Font = Enum.Font.SourceSansBold
+StretchSliderLabel.TextXAlignment = Enum.TextXAlignment.Left
+StretchSliderLabel.Parent = StretchSliderFrame
+
+local StretchSliderBG = Instance.new("TextButton")
+StretchSliderBG.Size = UDim2.new(1, -125, 0, 6)
+StretchSliderBG.Position = UDim2.new(0, 75, 0.5, -3)
+StretchSliderBG.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+StretchSliderBG.Text = ""
+StretchSliderBG.Parent = StretchSliderFrame
+
+Instance.new("UICorner", StretchSliderBG).CornerRadius = UDim.new(1, 0)
+
+local StretchFill = Instance.new("Frame")
+StretchFill.Size = UDim2.new((stretchValue - 0.5) / (1.5 - 0.5), 0, 1, 0)
+StretchFill.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+StretchFill.BorderSizePixel = 0
+StretchFill.Parent = StretchSliderBG
+
+Instance.new("UICorner", StretchFill).CornerRadius = UDim.new(1, 0)
+
+local StretchValueLabel = Instance.new("TextLabel")
+StretchValueLabel.Size = UDim2.new(0, 45, 1, 0)
+StretchValueLabel.Position = UDim2.new(1, -45, 0, 0)
+StretchValueLabel.BackgroundTransparency = 1
+StretchValueLabel.Text = string.format("%.2f", stretchValue)
+StretchValueLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+StretchValueLabel.TextSize = 14
+StretchValueLabel.Font = Enum.Font.SourceSansBold
+StretchValueLabel.TextXAlignment = Enum.TextXAlignment.Right
+StretchValueLabel.Parent = StretchSliderFrame
+
+local StretchSnapBtn = Instance.new("Frame")
+StretchSnapBtn.Size = UDim2.new(0, 14, 0, 14)
+StretchSnapBtn.AnchorPoint = Vector2.new(0.5, 0.5)
+StretchSnapBtn.Position = UDim2.new((stretchValue - 0.5) / (1.5 - 0.5), 0, 0.5, 0)
+StretchSnapBtn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+StretchSnapBtn.Parent = StretchSliderBG
+
+Instance.new("UICorner", StretchSnapBtn).CornerRadius = UDim.new(1, 0)
+
+local isSlidingStretch = false
+local function updateStretchSliderValue(inputPos)
+    local relativeX = math.clamp((inputPos.X - StretchSliderBG.AbsolutePosition.X) / StretchSliderBG.AbsoluteSize.X, 0, 1)
+    stretchValue = math.floor((0.5 + (relativeX * (1.5 - 0.5))) * 100 + 0.5) / 100
+    StretchValueLabel.Text = string.format("%.2f", stretchValue)
+    StretchFill.Size = UDim2.new(relativeX, 0, 1, 0)
+    StretchSnapBtn.Position = UDim2.new(relativeX, 0, 0.5, 0)
+end
+
+StretchSliderBG.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        isSlidingStretch = true
+        updateStretchSliderValue(input.Position)
+    end
+end)
+
+-- === ВКЛАДКА ВИЗУАЛ: FOV КАСТОМНЫЙ ===
 local FovContainer = Instance.new("Frame")
 FovContainer.Name = "FovContainer"
 FovContainer.Size = UDim2.new(1, 0, 0, 34)
@@ -418,19 +495,161 @@ SliderBG.InputBegan:Connect(function(input)
 end)
 
 UserInputService.InputChanged:Connect(function(input)
-    if isSliding and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-        updateSliderValue(input.Position)
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+        if isSliding then
+            updateSliderValue(input.Position)
+        end
+        if isSlidingStretch then
+            updateStretchSliderValue(input.Position)
+        end
     end
 end)
 
 UserInputService.InputEnded:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
         isSliding = false
+        isSlidingStretch = false
     end
 end)
 
 local ToggleFpsBtn, setFpsStatus = createToggle(PageVisual, "Счетчик FPS", 3)
 
+-- === ВКЛАДКА БИНДЫ: AUTO BHOP ===
+local BhopContainer = Instance.new("Frame")
+BhopContainer.Name = "BhopContainer"
+BhopContainer.Size = UDim2.new(1, 0, 0, 34)
+BhopContainer.BackgroundTransparency = 1
+BhopContainer.ClipsDescendants = true
+BhopContainer.LayoutOrder = 1
+BhopContainer.Parent = PageBinds
+
+local ToggleBhopBtn, setBhopStatus, BhopTopFrame, BhopLabel = createToggle(BhopContainer, "Auto Bhop", 1)
+BhopTopFrame.Position = UDim2.new(0, 0, 0, 0)
+BhopLabel.Size = UDim2.new(1, -145, 1, 0)
+
+-- Кнопка выбора клавиши (появляется справа от свитча)
+local KeybindBtn = Instance.new("TextButton")
+KeybindBtn.Name = "KeybindBtn"
+KeybindBtn.Size = UDim2.new(0, 75, 0, 24)
+KeybindBtn.Position = UDim2.new(1, -135, 0.5, -12)
+KeybindBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+KeybindBtn.BackgroundTransparency = 0.2
+KeybindBtn.Text = "[ " .. bhopKey.Name .. " ]"
+KeybindBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+KeybindBtn.TextSize = 13
+KeybindBtn.Font = Enum.Font.SourceSansBold
+KeybindBtn.Visible = false
+KeybindBtn.Parent = BhopTopFrame
+
+Instance.new("UICorner", KeybindBtn).CornerRadius = UDim.new(0, 6)
+
+-- Нижняя панель выбора режима (Зажатие / Переключение)
+local BhopModeFrame = Instance.new("Frame")
+BhopModeFrame.Name = "BhopModeFrame"
+BhopModeFrame.Size = UDim2.new(1, 0, 0, 34)
+BhopModeFrame.Position = UDim2.new(0, 0, 0, 36)
+BhopModeFrame.BackgroundTransparency = 1
+BhopModeFrame.Parent = BhopContainer
+
+local ModeLabel = Instance.new("TextLabel")
+ModeLabel.Size = UDim2.new(0, 65, 1, 0)
+ModeLabel.BackgroundTransparency = 1
+ModeLabel.Text = "Режим:"
+ModeLabel.TextColor3 = Color3.fromRGB(220, 220, 220)
+ModeLabel.TextSize = 14
+ModeLabel.Font = Enum.Font.SourceSansBold
+ModeLabel.TextXAlignment = Enum.TextXAlignment.Left
+ModeLabel.Parent = BhopModeFrame
+
+local HoldModeBtn = Instance.new("TextButton")
+HoldModeBtn.Size = UDim2.new(0, 85, 0, 24)
+HoldModeBtn.Position = UDim2.new(0, 65, 0.5, -12)
+HoldModeBtn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+HoldModeBtn.BackgroundTransparency = 0.1
+HoldModeBtn.Text = "Зажатие"
+HoldModeBtn.TextColor3 = Color3.fromRGB(20, 20, 20)
+HoldModeBtn.TextSize = 13
+HoldModeBtn.Font = Enum.Font.SourceSansBold
+HoldModeBtn.Parent = BhopModeFrame
+
+Instance.new("UICorner", HoldModeBtn).CornerRadius = UDim.new(0, 6)
+
+local ToggleModeBtn = Instance.new("TextButton")
+ToggleModeBtn.Size = UDim2.new(0, 100, 0, 24)
+ToggleModeBtn.Position = UDim2.new(0, 158, 0.5, -12)
+ToggleModeBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+ToggleModeBtn.BackgroundTransparency = 0.3
+ToggleModeBtn.Text = "Переключение"
+ToggleModeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+ToggleModeBtn.TextSize = 13
+ToggleModeBtn.Font = Enum.Font.SourceSansBold
+ToggleModeBtn.Parent = BhopModeFrame
+
+Instance.new("UICorner", ToggleModeBtn).CornerRadius = UDim.new(0, 6)
+
+local function updateBhopModeUI()
+    if bhopMode == "Hold" then
+        TweenService:Create(HoldModeBtn, TweenInfo.new(0.15), {BackgroundColor3 = Color3.fromRGB(255, 255, 255), BackgroundTransparency = 0.1, TextColor3 = Color3.fromRGB(20, 20, 20)}):Play()
+        TweenService:Create(ToggleModeBtn, TweenInfo.new(0.15), {BackgroundColor3 = Color3.fromRGB(60, 60, 60), BackgroundTransparency = 0.3, TextColor3 = Color3.fromRGB(255, 255, 255)}):Play()
+    else
+        TweenService:Create(ToggleModeBtn, TweenInfo.new(0.15), {BackgroundColor3 = Color3.fromRGB(255, 255, 255), BackgroundTransparency = 0.1, TextColor3 = Color3.fromRGB(20, 20, 20)}):Play()
+        TweenService:Create(HoldModeBtn, TweenInfo.new(0.15), {BackgroundColor3 = Color3.fromRGB(60, 60, 60), BackgroundTransparency = 0.3, TextColor3 = Color3.fromRGB(255, 255, 255)}):Play()
+    end
+end
+
+HoldModeBtn.MouseButton1Click:Connect(function()
+    bhopMode = "Hold"
+    bhopToggleActive = false
+    updateBhopModeUI()
+end)
+
+ToggleModeBtn.MouseButton1Click:Connect(function()
+    bhopMode = "Toggle"
+    bhopHolding = false
+    updateBhopModeUI()
+end)
+
+KeybindBtn.MouseButton1Click:Connect(function()
+    isBindingBhop = true
+    KeybindBtn.Text = "[ ... ]"
+    KeybindBtn.TextColor3 = Color3.fromRGB(0, 255, 120)
+end)
+
+ToggleBhopBtn.MouseButton1Click:Connect(function()
+    bhopEnabled = not bhopEnabled
+    setBhopStatus(bhopEnabled)
+    KeybindBtn.Visible = bhopEnabled
+    
+    local targetHeight = bhopEnabled and 72 or 34
+    TweenService:Create(BhopContainer, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Size = UDim2.new(1, 0, 0, targetHeight)}):Play()
+    
+    if not bhopEnabled then
+        bhopHolding = false
+        bhopToggleActive = false
+        isBindingBhop = false
+        KeybindBtn.Text = "[ " .. bhopKey.Name .. " ]"
+        KeybindBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        if bhopConnection then
+            bhopConnection:Disconnect()
+            bhopConnection = nil
+        end
+    else
+        if bhopConnection then bhopConnection:Disconnect() end
+        bhopConnection = RunService.Heartbeat:Connect(function()
+            if not bhopEnabled then return end
+            local shouldJump = (bhopMode == "Hold" and bhopHolding) or (bhopMode == "Toggle" and bhopToggleActive)
+            if shouldJump then
+                local char = LocalPlayer.Character
+                local hum = char and char:FindFirstChildOfClass("Humanoid")
+                if hum and hum.FloorMaterial ~= Enum.Material.Air then
+                    hum.Jump = true
+                end
+            end
+        end)
+    end
+end)
+
+-- === ВЫПАДАЮЩИЙ СПИСОК ИГРОКОВ ===
 local DropdownFrame = Instance.new("Frame")
 DropdownFrame.Name = "DropdownFrame"
 DropdownFrame.Size = UDim2.new(1, -145, 0, 0)
@@ -453,6 +672,7 @@ Instance.new("UICorner", DropdownBG).CornerRadius = UDim.new(0, 6)
 local DropdownList = Instance.new("UIListLayout")
 DropdownList.SortOrder = Enum.SortOrder.Name
 DropdownList.Parent = DropdownBG
+
 local function refreshPlayerList()
     for _, child in ipairs(DropdownBG:GetChildren()) do
         if child:IsA("TextButton") then child:Destroy() end
@@ -532,10 +752,12 @@ ToggleHideBtn.MouseButton1Click:Connect(function()
     updateVisibility()
 end)
 
-ToggleSkyboxBtn.MouseButton1Click:Connect(function()
-    skyboxEnabled = not skyboxEnabled
-    setSkyboxStatus(skyboxEnabled)
-    updateSkyboxState()
+ToggleStretchBtn.MouseButton1Click:Connect(function()
+    stretchEnabled = not stretchEnabled
+    setStretchStatus(stretchEnabled)
+    local targetHeight = stretchEnabled and 68 or 34
+    TweenService:Create(StretchContainer, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Size = UDim2.new(1, 0, 0, targetHeight)}):Play()
+    updateVisualCanvas()
 end)
 
 ToggleFovBtn.MouseButton1Click:Connect(function()
@@ -543,6 +765,7 @@ ToggleFovBtn.MouseButton1Click:Connect(function()
     setFovStatus(fovEnabled)
     local targetHeight = fovEnabled and 68 or 34
     TweenService:Create(FovContainer, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Size = UDim2.new(1, 0, 0, targetHeight)}):Play()
+    updateVisualCanvas()
     
     local Camera = workspace.CurrentCamera
     if not fovEnabled then
@@ -576,21 +799,11 @@ ToggleFpsBtn.MouseButton1Click:Connect(function()
     end
 end)
 
-Lighting.ChildAdded:Connect(function(child)
-    if skyboxEnabled and child:IsA("Sky") then
-        task.wait(0.2)
-        hijackSky(child)
-    end
-end)
-
 task.spawn(function()
     while true do
         task.wait(0.4)
         if playersHidden then
             updateVisibility()
-        end
-        if skyboxEnabled then
-            updateSkyboxState()
         end
     end
 end)
@@ -602,13 +815,45 @@ ToggleExceptBtn.MouseButton1Click:Connect(function()
     updateVisibility()
 end)
 
+-- Обработка нажатий клавиш (Бинды, Bhop, RightAlt)
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    -- Назначение новой клавиши для Auto Bhop
+    if isBindingBhop then
+        if input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode ~= Enum.KeyCode.Unknown then
+            bhopKey = input.KeyCode
+            isBindingBhop = false
+            KeybindBtn.Text = "[ " .. bhopKey.Name .. " ]"
+            KeybindBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        end
+        return
+    end
+
+    if gameProcessed then return end
+
+    -- Активация Auto Bhop по выбранной клавише
+    if bhopEnabled and input.KeyCode == bhopKey then
+        if bhopMode == "Hold" then
+            bhopHolding = true
+        elseif bhopMode == "Toggle" then
+            bhopToggleActive = not bhopToggleActive
+        end
+    end
+
+    -- Разблокировка мыши
     if input.KeyCode == Enum.KeyCode.RightAlt then
         mouseUnlocked = not mouseUnlocked
         if mouseUnlocked then
             UserInputService.MouseBehavior = Enum.MouseBehavior.Default
         else
             UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+        end
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if bhopEnabled and input.KeyCode == bhopKey then
+        if bhopMode == "Hold" then
+            bhopHolding = false
         end
     end
 end)
@@ -634,7 +879,7 @@ UserInputService.InputChanged:Connect(function(input)
     end
 end)
 
-local_ToggleMenuBtn_Click = ToggleMenuBtn.MouseButton1Click:Connect(function()
+local ToggleMenuBtn_Click = ToggleMenuBtn.MouseButton1Click:Connect(function()
     menuCollapsed = not menuCollapsed
     local currentTarget = exceptionsEnabled and PagePlayers.Visible and 300 or 180
     local targetHeight = menuCollapsed and 40 or currentTarget
@@ -649,11 +894,15 @@ end)
 
 CloseMenuBtn.MouseButton1Click:Connect(function()
     playersHidden = false
-    skyboxEnabled = false
+    stretchEnabled = false
     fovEnabled = false
     fpsEnabled = false
+    bhopEnabled = false
+    bhopHolding = false
+    bhopToggleActive = false
     if fovConnection then fovConnection:Disconnect() fovConnection = nil end
     if fpsConnection then fpsConnection:Disconnect() fpsConnection = nil end
+    if bhopConnection then bhopConnection:Disconnect() bhopConnection = nil end
     local Camera = workspace.CurrentCamera
     if Camera then Camera.FieldOfView = 70 end
     updateVisibility()
